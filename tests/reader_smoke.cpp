@@ -2,6 +2,7 @@
 #include "navigation.h"
 #include <richedit.h>
 #include <richole.h>
+#include "palette.h"
 
 namespace {
 bool click(HWND window, HWND view, wchar_t* label, unsigned index) {
@@ -25,6 +26,37 @@ bool click(HWND window, HWND view, wchar_t* label, unsigned index) {
     return true;
 }
 
+// Scroll operations must never include the margins. Seed a pixel with a
+// contrasting color and verify that the host paints each exposed edge.
+bool cleanGutters(HWND window, HWND view, COLORREF expected) {
+    RECT client{}, bounds{};
+    GetClientRect(window, &client);
+    GetWindowRect(view, &bounds);
+    MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&bounds), 2);
+    const int padding = MulDiv(24, GetDpiForWindow(window), 96);
+    if (bounds.bottom != client.bottom - padding || bounds.top <= padding ||
+        bounds.left < padding || bounds.right > client.right - padding) return false;
+
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP bitmap = CreateBitmap(1, 1, 1, 32, nullptr);
+    auto previous = SelectObject(dc, bitmap);
+    const LONG x = client.right / 2;
+    const LONG y = (bounds.top + bounds.bottom) / 2;
+    const POINT probes[] = {{x, bounds.bottom}, {x, bounds.top - 1},
+                            {bounds.left - 1, y}, {bounds.right, y}};
+    bool clean = true;
+    for (const auto& point : probes) {
+        SetViewportOrgEx(dc, -point.x, -point.y, nullptr);
+        SetPixelV(dc, point.x, point.y, RGB(255, 0, 255));
+        SendMessageW(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        if (GetPixel(dc, point.x, point.y) != expected) clean = false;
+    }
+    SelectObject(dc, previous);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    return clean;
+}
+
 int check(HWND window, HWND view, const RtfDocument& document) {
     if (!(GetWindowLongPtrW(view, GWL_STYLE) & ES_READONLY)) return 2;
     wchar_t cell[] = L"RichEdit";
@@ -37,7 +69,15 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     CHARRANGE selected{};
     SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selected));
     const int dpi = GetDpiForWindow(view);
-    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(MulDiv(1440, dpi, 96), 740));
+    const auto resize = [&](int width, int height) {
+        SetWindowPos(window, nullptr, 0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96),
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    resize(1050, 620);
+    SendMessageW(view, WM_VSCROLL, SB_PAGEDOWN, 0);
+    if (!cleanGutters(window, view, lightPalette.background)) return 31;
+    SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
+    resize(1440, 740);
     HMENU layout = GetSubMenu(GetMenu(window), 2);
     LONG previous = 0;
     for (auto mode : {Narrow, Standard, Wide, FullWidth}) {
@@ -50,6 +90,8 @@ int check(HWND window, HWND view, const RtfDocument& document) {
         if (page.right - page.left <= previous) return 21;
         previous = page.right - page.left;
     }
+    SendDlgItemMessageW(window, Narrow, BM_CLICK, 0, 0);
+    if (!cleanGutters(window, view, lightPalette.background)) return 33;
     SendDlgItemMessageW(window, ToggleDark, BM_CLICK, 0, 0);
     wchar_t theme[32]{};
     GetDlgItemTextW(window, ToggleDark, theme, 32);
@@ -59,18 +101,22 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     CHARRANGE restored{};
     SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&restored));
     if (selected.cpMin != restored.cpMin || selected.cpMax != restored.cpMax) return 23;
+    resize(910, 545);
+    SendMessageW(view, WM_VSCROLL, SB_BOTTOM, 0);
+    if (!cleanGutters(window, view, darkPalette.background)) return 32;
 
     SendMessageW(window, WM_COMMAND, ToggleDark, 0);
     GetDlgItemTextW(window, ToggleDark, theme, 32);
     if (std::wstring_view(theme) != L"切换深色") return 29;
-    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(MulDiv(310, dpi, 96), 480));
+    resize(340, 480);
     RECT widthButton{}, themeButton{};
     GetWindowRect(GetDlgItem(window, FullWidth), &widthButton);
     GetWindowRect(GetDlgItem(window, ToggleDark), &themeButton);
     if (widthButton.right > themeButton.left) return 30;
     if (document.bytes.find("\\red32\\green42\\blue55;") == std::string::npos) return 24;
-    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(960, 740));
+    resize(960, 740);
     SendMessageW(window, WM_COMMAND, Standard, 0);
+    SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
 
     IRichEditOle* ole = nullptr;
     if (!SendMessageW(view, EM_GETOLEINTERFACE, 0, reinterpret_cast<LPARAM>(&ole))) return 5;

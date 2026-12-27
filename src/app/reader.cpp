@@ -100,15 +100,21 @@ bool error(const wchar_t* message) {
 
 void layoutPage() {
     RECT client{};
-    GetClientRect(view, &client);
-    const int dpi = GetDpiForWindow(view);
+    GetClientRect(window, &client);
+    const int dpi = GetDpiForWindow(window);
     const int padding = MulDiv(24, dpi, 96);
+    const int top = readingBar::layout(window, client.right) + padding;
     const int width = MulDiv(columnWidths[widthMode - Narrow], dpi, 96);
     const int available = std::max(1, int(client.right) - 2 * padding);
-    const int column = width ? std::min(available, width) : available;
+    const int scrollbar = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int column = width ? std::min(available, width + scrollbar) : available;
     const int left = (client.right - column) / 2;
-    RECT page{left, padding, left + column, std::max<LONG>(padding + 1, client.bottom - padding)};
-    SendMessageW(view, EM_SETRECT, 0, reinterpret_cast<LPARAM>(&page));
+
+    // Keep all gutters outside the scrolling surface. A formatting rectangle
+    // alone does not constrain RichEdit's incremental scroll and erase work.
+    SetWindowPos(view, nullptr, left, top, column, std::max(1, int(client.bottom) - top - padding),
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    InvalidateRect(window, nullptr, FALSE);
 }
 
 void paintBackground(HWND hwnd) {
@@ -157,7 +163,7 @@ void restoreView(CHARRANGE selection, LONG anchor) {
     SendMessageW(view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     scrollTo(anchor);
     SendMessageW(view, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(view, nullptr, TRUE);
+    RedrawWindow(view, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
 }
 
 void reflow(bool changeWidth = false) {
@@ -292,6 +298,15 @@ bool choose() {
     return GetOpenFileNameW(&dialog) && navigate({path.data()});
 }
 
+void paintClient(HWND hwnd, HDC dc) {
+    // WS_CLIPCHILDREN leaves only the bar and exposed margins to the parent.
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    SetDCBrushColor(dc, palette(dark).background);
+    FillRect(dc, &client, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    readingBar::paint(hwnd, dc, dark);
+}
+
 LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == findMessage && findMessage) {
         if (findOptions.Flags & FR_DIALOGTERM) findDialog = nullptr;
@@ -311,12 +326,12 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         paintBackground(hwnd);
         return 0;
     case WM_PRINTCLIENT:
-        readingBar::paint(hwnd, reinterpret_cast<HDC>(w), dark);
+        paintClient(hwnd, reinterpret_cast<HDC>(w));
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
-        readingBar::paint(hwnd, dc, dark);
+        paintClient(hwnd, dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -393,9 +408,6 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_SIZE: {
         if (w == SIZE_MINIMIZED) return 0;
-        int width = LOWORD(l), height = HIWORD(l);
-        const int top = readingBar::layout(hwnd, width);
-        MoveWindow(view, 0, top, width, std::max(0, height - top), TRUE);
         layoutPage();
         if (!document.tables.empty()) SetTimer(hwnd, ReflowTimer, 150, nullptr);
         return 0;
@@ -457,7 +469,7 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
         CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(960, dpi, 96), MulDiv(740, dpi, 96),
         nullptr, fileMenu(), instance, nullptr);
     if (!window) return 1;
-    if (checking) SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(960, 740));
+    layoutPage();
     if (path.empty()) SetWindowTextW(view, L"  文件 → 打开…    Ctrl+O");
     else if (!load(path)) return 1;
     if (check) return check(window, view, document);
