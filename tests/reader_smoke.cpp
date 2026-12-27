@@ -41,20 +41,33 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     HMENU layout = GetSubMenu(GetMenu(window), 2);
     LONG previous = 0;
     for (auto mode : {Narrow, Standard, Wide, FullWidth}) {
-        SendMessageW(window, WM_COMMAND, mode, 0);
+        HWND button = GetDlgItem(window, mode);
+        if (!button) return 27;
+        SendMessageW(button, BM_CLICK, 0, 0);
         if (!(GetMenuState(layout, mode, MF_BYCOMMAND) & MF_CHECKED)) return 25;
         RECT page{};
         SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
         if (page.right - page.left <= previous) return 21;
         previous = page.right - page.left;
     }
-    SendMessageW(window, WM_COMMAND, ToggleDark, 0);
+    SendDlgItemMessageW(window, ToggleDark, BM_CLICK, 0, 0);
+    wchar_t theme[32]{};
+    GetDlgItemTextW(window, ToggleDark, theme, 32);
+    if (std::wstring_view(theme) != L"切换浅色") return 28;
     if (!(GetMenuState(layout, ToggleDark, MF_BYCOMMAND) & MF_CHECKED)) return 26;
     if (document.bytes.find("\\red225\\green231\\blue240;") == std::string::npos) return 22;
     CHARRANGE restored{};
     SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&restored));
     if (selected.cpMin != restored.cpMin || selected.cpMax != restored.cpMax) return 23;
+
     SendMessageW(window, WM_COMMAND, ToggleDark, 0);
+    GetDlgItemTextW(window, ToggleDark, theme, 32);
+    if (std::wstring_view(theme) != L"切换深色") return 29;
+    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(MulDiv(310, dpi, 96), 480));
+    RECT widthButton{}, themeButton{};
+    GetWindowRect(GetDlgItem(window, FullWidth), &widthButton);
+    GetWindowRect(GetDlgItem(window, ToggleDark), &themeButton);
+    if (widthButton.right > themeButton.left) return 30;
     if (document.bytes.find("\\red32\\green42\\blue55;") == std::string::npos) return 24;
     SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(960, 740));
     SendMessageW(window, WM_COMMAND, Standard, 0);

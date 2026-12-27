@@ -21,6 +21,7 @@ FetchContent_MakeAvailable(md4c)
 
 add_library(wimd_reader STATIC
     src/app/reader.cpp
+    src/app/reading_bar.cpp
     src/app/navigation.cpp
     src/render/rtf.cpp
     src/render/diagram.cpp

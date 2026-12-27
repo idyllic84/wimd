@@ -29,7 +29,7 @@ columns, inline code and shaded code blocks. The current menus are in Chinese.
 | Action | Shortcut |
 | --- | --- |
 | Open a file | Ctrl+O |
-| Copy selected text | Ctrl+C |
+| Select all / copy selected text | Ctrl+A / Ctrl+C |
 | Find text | Ctrl+F |
 | Next / previous match | F3 / Shift+F3 |
 | Back / forward | Alt+Left / Alt+Right |
@@ -38,8 +38,9 @@ columns, inline code and shaded code blocks. The current menus are in Chinese.
 | Reload near the current position | F5 |
 | Close | Ctrl+W |
 
-Use **视图** (View) to change the reading column or switch between light
-and dark backgrounds. Narrow, standard and wide cap the column at 640, 864
+Use the buttons above the document or **视图** (View) to change the reading
+column or switch between light and dark backgrounds. The current width is
+highlighted. **阅读** (Read) includes search, history, select all and copy. Narrow, standard and wide cap the column at 640, 864
 and 1152 logical pixels. Full width keeps only the page margins. The reader
 remembers both preferences for your Windows account. Tables, code and
 diagrams follow the column width; changing themes also redraws Mermaid.

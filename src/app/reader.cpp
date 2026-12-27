@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "reading_bar.h"
 #include "palette.h"
 #include <dwmapi.h>
 #include "resource.h"
@@ -68,6 +69,9 @@ HMENU fileMenu() {
     AppendMenuW(read, MF_STRING, Find, L"查找(&S)…\tCtrl+F");
     AppendMenuW(read, MF_STRING, Next, L"查找下一个(&N)\tF3");
     AppendMenuW(read, MF_STRING, Previous, L"查找上一个(&P)\tShift+F3");
+    AppendMenuW(read, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(read, MF_STRING, CopyText, L"复制(&C)\tCtrl+C");
+    AppendMenuW(read, MF_STRING, SelectAllText, L"全选(&A)\tCtrl+A");
     AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(read), L"阅读(&R)");
     HMENU layout = CreatePopupMenu();
     AppendMenuW(layout, MF_STRING, Narrow, L"窄栏\tCtrl+1");
@@ -190,6 +194,7 @@ void toggleTheme() {
     paintBackground(window);
     restoreView(selection, anchor);
     CheckMenuItem(GetSubMenu(GetMenu(window), 2), ToggleDark, MF_BYCOMMAND | (dark ? MF_CHECKED : MF_UNCHECKED));
+    readingBar::refresh(window, dark);
     savePreference(L"Dark", dark);
 }
 
@@ -295,6 +300,8 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
     switch (msg) {
     case WM_CREATE:
+        if (!readingBar::create(hwnd)) return -1;
+        readingBar::refresh(hwnd, dark);
         view = CreateWindowExW(0, MSFTEDIT_CLASS, nullptr,
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL,
             0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -303,6 +310,28 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         SendMessageW(view, EM_EXLIMITTEXT, 0, 64 * 1024 * 1024);
         paintBackground(hwnd);
         return 0;
+    case WM_PRINTCLIENT:
+        readingBar::paint(hwnd, reinterpret_cast<HDC>(w), dark);
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        readingBar::paint(hwnd, dc, dark);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM: {
+        const auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        if (item->CtlType != ODT_BUTTON) break;
+        readingBar::drawButton(*item, widthMode, dark);
+        return TRUE;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* limits = reinterpret_cast<MINMAXINFO*>(l);
+        limits->ptMinTrackSize.x = MulDiv(340, GetDpiForWindow(hwnd), 96);
+        limits->ptMinTrackSize.y = MulDiv(220, GetDpiForWindow(hwnd), 96);
+        return 0;
+    }
     case WM_NOTIFY: {
         const auto* hdr = reinterpret_cast<NMHDR*>(l);
         if (hdr->hwndFrom == view && hdr->code == EN_LINK) {
@@ -322,7 +351,13 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_COMMAND:
+        if (l && LOWORD(w) >= Narrow && LOWORD(w) <= ToggleDark) {
+            if (HIWORD(w) != BN_CLICKED) return 0;
+            SetFocus(view);
+        }
         switch (LOWORD(w)) {
+        case CopyText: SendMessageW(view, WM_COPY, 0, 0); return 0;
+        case SelectAllText: SendMessageW(view, EM_SETSEL, 0, -1); return 0;
         case Open: choose(); return 0;
         case Reload: {
             const LONG pos = readingPosition();
@@ -338,7 +373,9 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         case Standard:
         case Wide:
         case FullWidth:
+            if (widthMode == LOWORD(w)) return 0;
             widthMode = LOWORD(w);
+            readingBar::refresh(hwnd, dark);
             CheckMenuRadioItem(GetSubMenu(GetMenu(hwnd), 2), Narrow, FullWidth, widthMode, MF_BYCOMMAND);
             reflow(true);
             savePreference(L"Width", widthMode - Narrow);
@@ -357,13 +394,14 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     case WM_SIZE: {
         if (w == SIZE_MINIMIZED) return 0;
         int width = LOWORD(l), height = HIWORD(l);
-        MoveWindow(view, 0, 0, width, height, TRUE);
+        const int top = readingBar::layout(hwnd, width);
+        MoveWindow(view, 0, top, width, std::max(0, height - top), TRUE);
         layoutPage();
         if (!document.tables.empty()) SetTimer(hwnd, ReflowTimer, 150, nullptr);
         return 0;
     }
     case WM_SETFOCUS: SetFocus(view); return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY: readingBar::destroy(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(hwnd, msg, w, l);
 }
@@ -415,7 +453,7 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
     cls.hIconSm = icon(SM_CXSMICON, SM_CYSMICON);
     if (!RegisterClassExW(&cls)) return 1;
     const int dpi = GetDpiForSystem();
-    window = CreateWindowW(cls.lpszClassName, L"wimd", WS_OVERLAPPEDWINDOW,
+    window = CreateWindowW(cls.lpszClassName, L"wimd", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(960, dpi, 96), MulDiv(740, dpi, 96),
         nullptr, fileMenu(), instance, nullptr);
     if (!window) return 1;
@@ -442,6 +480,7 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
                 if (!(msg.lParam & (1u << 30))) SendMessageW(window, WM_COMMAND, ToggleDark, 0);
                 continue;
             }
+            if (ctrl && msg.wParam == 'A') { SendMessageW(window, WM_COMMAND, SelectAllText, 0); continue; }
             if (ctrl && msg.wParam == 'F') { showFind(); continue; }
             if (msg.wParam == VK_F3) { findNext(GetKeyState(VK_SHIFT) >= 0); continue; }
             if (ctrl && msg.wParam == 'O') { SendMessageW(window, WM_COMMAND, Open, 0); continue; }

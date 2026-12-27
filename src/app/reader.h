@@ -4,7 +4,7 @@
 
 enum Command {
     Open = 1, Reload, Exit, Back, Forward, Find, Next, Previous,
-    Narrow, Standard, Wide, FullWidth, ToggleDark
+    Narrow, Standard, Wide, FullWidth, ToggleDark, CopyText, SelectAllText
 };
 constexpr UINT FollowLink = WM_APP + 1;
 
