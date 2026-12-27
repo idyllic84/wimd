@@ -87,6 +87,7 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
     resize(1440, 740);
     HMENU layout = GetSubMenu(GetMenu(window), 2);
+    if (!(GetMenuState(layout, FullWidth, MF_BYCOMMAND) & MF_CHECKED)) return 37;
     RECT client{};
     GetClientRect(window, &client);
     LONG previous = 0;

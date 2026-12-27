@@ -41,7 +41,7 @@ columns, inline code and shaded code blocks. The current menus are in Chinese.
 Use the buttons above the document or **视图** (View) to change the reading
 column or switch between light and dark backgrounds. The current width is
 highlighted. **阅读** (Read) includes search, history, select all and copy. Narrow, standard and wide cap the column at 640, 864
-and 1152 logical pixels. Full width keeps only the page margins. The reader
+and 1152 logical pixels. Full width is the default and keeps only the page margins. The reader
 remembers both preferences for your Windows account. Tables, code and
 diagrams follow the column width; changing themes also redraws Mermaid.
 

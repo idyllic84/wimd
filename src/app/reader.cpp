@@ -21,7 +21,7 @@ bool checking;
 RtfDocument document;
 std::string markdown;
 bool dark = false;
-UINT widthMode = Standard;
+UINT widthMode = FullWidth;
 constexpr int columnWidths[] = {640, 864, 1152, 0};
 constexpr wchar_t settingsKey[] = L"Software\\wimd\\Reading";
 
