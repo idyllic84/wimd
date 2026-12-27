@@ -15,7 +15,7 @@ struct Handle {
 };
 }
 
-std::string Diagrams::png(std::string_view source) {
+std::string Diagrams::png(std::string_view source, bool dark) {
     if (source.empty() || source.size() > 32768 || remaining-- <= 0) return {};
     const auto start = GetTickCount64();
     if (!deadline) deadline = start + 12000;
@@ -37,7 +37,8 @@ std::string Diagrams::png(std::string_view source) {
     si.hStdInput = input.value;
     si.hStdOutput = output.value;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(helper.c_str(), nullptr, nullptr, nullptr, TRUE,
+    wchar_t darkCommand[] = L"wimd-mermaid.exe --dark";
+    if (!CreateProcessW(helper.c_str(), dark ? darkCommand : nullptr, nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return {};
     CloseHandle(pi.hThread);
     Handle process;

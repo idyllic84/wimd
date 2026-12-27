@@ -10,7 +10,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Match the RichEdit diagram panel, including gaps around SVG labels.
     let mut style = mermaid_rs_renderer::RenderOptions::modern();
-    style.theme.background = "#edf5ff".into();
+    let (red, green, blue) = if std::env::args().nth(1).as_deref() == Some("--dark") {
+        style.theme = mermaid_rs_renderer::Theme::dark();
+        (32, 46, 64)
+    } else {
+        (237, 245, 255)
+    };
+    style.theme.background = format!("#{red:02x}{green:02x}{blue:02x}");
     style.theme.edge_label_background = style.theme.background.clone();
     let svg = mermaid_rs_renderer::render_strict(&source, style)?;
     let mut options = usvg::Options::default();
@@ -26,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (size.height() * scale).ceil() as u32,
     )
     .ok_or("invalid diagram dimensions")?;
-    image.fill(tiny_skia::Color::from_rgba8(237, 245, 255, 255));
+    image.fill(tiny_skia::Color::from_rgba8(red, green, blue, 255));
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),

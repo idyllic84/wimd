@@ -34,6 +34,31 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     SendMessageW(view, EM_GETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&format));
     if (!(format.wEffects & PFE_TABLE)) return 4;
 
+    CHARRANGE selected{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selected));
+    const int dpi = GetDpiForWindow(view);
+    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(MulDiv(1440, dpi, 96), 740));
+    HMENU layout = GetSubMenu(GetMenu(window), 2);
+    LONG previous = 0;
+    for (auto mode : {Narrow, Standard, Wide, FullWidth}) {
+        SendMessageW(window, WM_COMMAND, mode, 0);
+        if (!(GetMenuState(layout, mode, MF_BYCOMMAND) & MF_CHECKED)) return 25;
+        RECT page{};
+        SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
+        if (page.right - page.left <= previous) return 21;
+        previous = page.right - page.left;
+    }
+    SendMessageW(window, WM_COMMAND, ToggleDark, 0);
+    if (!(GetMenuState(layout, ToggleDark, MF_BYCOMMAND) & MF_CHECKED)) return 26;
+    if (document.bytes.find("\\red225\\green231\\blue240;") == std::string::npos) return 22;
+    CHARRANGE restored{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&restored));
+    if (selected.cpMin != restored.cpMin || selected.cpMax != restored.cpMax) return 23;
+    SendMessageW(window, WM_COMMAND, ToggleDark, 0);
+    if (document.bytes.find("\\red32\\green42\\blue55;") == std::string::npos) return 24;
+    SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(960, 740));
+    SendMessageW(window, WM_COMMAND, Standard, 0);
+
     IRichEditOle* ole = nullptr;
     if (!SendMessageW(view, EM_GETOLEINTERFACE, 0, reinterpret_cast<LPARAM>(&ole))) return 5;
     auto images = ole->GetObjectCount();

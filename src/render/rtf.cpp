@@ -1,4 +1,5 @@
 #include "rtf.h"
+#include "palette.h"
 #include "math_symbols.h"
 #include "diagram.h"
 #include <windows.h>
@@ -65,10 +66,15 @@ struct List {
 struct Writer {
     RtfDocument document;
     std::string& out = document.bytes;
-    Writer() {
-        out = R"({\rtf1\ansi\deff0\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}})"
-                      R"({\colortbl;\red32\green42\blue55;\red18\green92\blue168;\red88\green105\blue122;\red238\green243\blue248;\red156\green173\blue191;)"
-                      R"(\red242\green244\blue247;\red237\green245\blue255;})";
+    bool dark;
+    explicit Writer(bool dark) : dark(dark) {
+        out = R"({\rtf1\ansi\deff0\uc1{\fonttbl{\f0 Segoe UI;}{\f1 Consolas;}}{\colortbl;)";
+        for (COLORREF color : palette(dark).colors) {
+            out += "\\red" + std::to_string(GetRValue(color))
+                + "\\green" + std::to_string(GetGValue(color))
+                + "\\blue" + std::to_string(GetBValue(color)) + ";";
+        }
+        out += '}';
     }
     std::vector<List> lists;
     int quotes = 0;
@@ -85,7 +91,7 @@ struct Writer {
 
     void finishDiagram() {
         mermaid = false;
-        const auto png = diagrams.png(source);
+        const auto png = diagrams.png(source, dark);
         source.clear();
         if (png.empty()) return; // Keep the already escaped code block.
         UINT width = 0, height = 0;
@@ -336,8 +342,8 @@ void RtfDocument::fitTables(int widthTwips) {
     }
 }
 
-RtfDocument renderRtf(std::string_view markdown) {
-    Writer writer;
+RtfDocument renderRtf(std::string_view markdown, bool dark) {
+    Writer writer(dark);
     MD_PARSER parser{};
     parser.flags = MD_DIALECT_GITHUB | MD_FLAG_NOHTML;
     parser.enter_block = [](MD_BLOCKTYPE type, void* detail, void* data) {

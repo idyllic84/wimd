@@ -33,8 +33,16 @@ columns, inline code and shaded code blocks. The current menus are in Chinese.
 | Find text | Ctrl+F |
 | Next / previous match | F3 / Shift+F3 |
 | Back / forward | Alt+Left / Alt+Right |
+| Narrow / standard / wide / full window | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 |
+| Toggle dark background | Ctrl+D |
 | Reload near the current position | F5 |
 | Close | Ctrl+W |
+
+Use **视图** (View) to change the reading column or switch between light
+and dark backgrounds. Narrow, standard and wide cap the column at 640, 864
+and 1152 logical pixels. Full width keeps only the page margins. The reader
+remembers both preferences for your Windows account. Tables, code and
+diagrams follow the column width; changing themes also redraws Mermaid.
 
 Click a heading link such as [Mermaid](#mermaid) or open a [relative Markdown file](docs/build.md).
 HTTP and HTTPS links require confirmation before opening in the default browser.

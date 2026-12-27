@@ -1,4 +1,6 @@
 #include "reader.h"
+#include "palette.h"
+#include <dwmapi.h>
 #include "resource.h"
 #include "navigation.h"
 #include <windows.h>
@@ -16,6 +18,28 @@ HWND window, view;
 std::filesystem::path current;
 bool checking;
 RtfDocument document;
+std::string markdown;
+bool dark = false;
+UINT widthMode = Standard;
+constexpr int columnWidths[] = {640, 864, 1152, 0};
+constexpr wchar_t settingsKey[] = L"Software\\wimd\\Reading";
+
+void readPreferences() {
+    if (checking) return;
+    DWORD value = 0, size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"Dark", RRF_RT_REG_DWORD,
+                     nullptr, &value, &size) == ERROR_SUCCESS) dark = value == 1;
+    size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, settingsKey, L"Width", RRF_RT_REG_DWORD,
+                     nullptr, &value, &size) == ERROR_SUCCESS && value < std::size(columnWidths))
+        widthMode = Narrow + value;
+}
+
+void savePreference(const wchar_t* name, DWORD value) {
+    if (!checking)
+        RegSetKeyValueW(HKEY_CURRENT_USER, settingsKey, name, REG_DWORD, &value, sizeof(value));
+}
+
 int tableWidth = 0;
 constexpr UINT_PTR ReflowTimer = 1;
 PictureStorage pictures;
@@ -45,6 +69,15 @@ HMENU fileMenu() {
     AppendMenuW(read, MF_STRING, Next, L"查找下一个(&N)\tF3");
     AppendMenuW(read, MF_STRING, Previous, L"查找上一个(&P)\tShift+F3");
     AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(read), L"阅读(&R)");
+    HMENU layout = CreatePopupMenu();
+    AppendMenuW(layout, MF_STRING, Narrow, L"窄栏\tCtrl+1");
+    AppendMenuW(layout, MF_STRING, Standard, L"标准\tCtrl+2");
+    AppendMenuW(layout, MF_STRING, Wide, L"宽栏\tCtrl+3");
+    AppendMenuW(layout, MF_STRING, FullWidth, L"铺满窗口\tCtrl+4");
+    CheckMenuRadioItem(layout, Narrow, FullWidth, widthMode, MF_BYCOMMAND);
+    AppendMenuW(layout, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(layout, MF_STRING | (dark ? MF_CHECKED : 0), ToggleDark, L"深色背景(&D)\tCtrl+D");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(layout), L"视图(&V)");
     return bar;
 }
 
@@ -61,11 +94,39 @@ bool error(const wchar_t* message) {
     return false;
 }
 
+void layoutPage() {
+    RECT client{};
+    GetClientRect(view, &client);
+    const int dpi = GetDpiForWindow(view);
+    const int padding = MulDiv(24, dpi, 96);
+    const int width = MulDiv(columnWidths[widthMode - Narrow], dpi, 96);
+    const int available = std::max(1, int(client.right) - 2 * padding);
+    const int column = width ? std::min(available, width) : available;
+    const int left = (client.right - column) / 2;
+    RECT page{left, padding, left + column, std::max<LONG>(padding + 1, client.bottom - padding)};
+    SendMessageW(view, EM_SETRECT, 0, reinterpret_cast<LPARAM>(&page));
+}
+
+void paintBackground(HWND hwnd) {
+    const auto& colors = palette(dark);
+    SendMessageW(view, EM_SETBKGNDCOLOR, 0, colors.background);
+    if (current.empty()) {
+        CHARFORMAT2W format{};
+        format.cbSize = sizeof(format);
+        format.dwMask = CFM_COLOR;
+        format.crTextColor = colors.colors[0];
+        SendMessageW(view, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+    }
+    BOOL enabled = dark;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &enabled, sizeof(enabled));
+}
+
 int pageWidth() {
     RECT page{};
     SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
     int width = MulDiv(page.right - page.left, 1440, GetDpiForWindow(view));
-    return std::clamp(width - 180, 1800, 12960);
+    // RTF cell boundaries reserve five decimal digits.
+    return std::clamp(width - 180, 300, 99999);
 }
 
 bool display(RtfDocument& doc) {
@@ -88,17 +149,48 @@ void scrollTo(LONG position) {
         SendMessageW(view, EM_LINESCROLL, 0, line - SendMessageW(view, EM_GETFIRSTVISIBLELINE, 0, 0));
 }
 
-void reflow() {
-    if (document.tables.empty() || tableWidth == pageWidth()) return;
-    CHARRANGE selection{};
-    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-    const auto anchor = readingPosition();
-    SendMessageW(view, WM_SETREDRAW, FALSE, 0);
-    display(document);
+void restoreView(CHARRANGE selection, LONG anchor) {
     SendMessageW(view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
     scrollTo(anchor);
     SendMessageW(view, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(view, nullptr, TRUE);
+}
+
+void reflow(bool changeWidth = false) {
+    if (!changeWidth && (document.tables.empty() || tableWidth == pageWidth())) return;
+    CHARRANGE selection{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    const auto anchor = readingPosition();
+    SendMessageW(view, WM_SETREDRAW, FALSE, 0);
+    if (changeWidth) layoutPage();
+    if (!document.tables.empty() && tableWidth != pageWidth()) display(document);
+    restoreView(selection, anchor);
+}
+
+bool renderDocument(std::string_view bytes, bool night) {
+    auto rtf = renderRtf(bytes, night);
+    if (rtf.bytes.empty() || !display(rtf)) return false;
+    if (rtf.tables.empty()) std::string{}.swap(rtf.bytes);
+    document = std::move(rtf);
+    return true;
+}
+
+void toggleTheme() {
+    CHARRANGE selection{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    const auto anchor = readingPosition();
+    SendMessageW(view, WM_SETREDRAW, FALSE, 0);
+    // Render the same source, not a possibly changed or deleted file on disk.
+    if (!current.empty() && !renderDocument(markdown, !dark)) {
+        restoreView(selection, anchor);
+        error(L"无法切换阅读主题。");
+        return;
+    }
+    dark = !dark;
+    paintBackground(window);
+    restoreView(selection, anchor);
+    CheckMenuItem(GetSubMenu(GetMenu(window), 2), ToggleDark, MF_BYCOMMAND | (dark ? MF_CHECKED : MF_UNCHECKED));
+    savePreference(L"Dark", dark);
 }
 
 bool load(const std::filesystem::path& path) {
@@ -112,11 +204,8 @@ bool load(const std::filesystem::path& path) {
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
                                     static_cast<int>(bytes.size()), nullptr, 0);
     if (!count && !bytes.empty()) return error(L"请使用 UTF-8 编码。");
-    auto rtf = renderRtf(bytes);
-    if (rtf.bytes.empty()) return error(L"Markdown 解析失败。");
-    if (!display(rtf)) return error(L"RichEdit 渲染失败。");
-    if (rtf.tables.empty()) std::string{}.swap(rtf.bytes);
-    document = std::move(rtf);
+    if (!renderDocument(bytes, dark)) return error(L"Markdown 渲染失败。");
+    markdown = std::move(bytes);
     SendMessageW(view, EM_SETSEL, 0, 0);
     SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
     current = path;
@@ -212,7 +301,7 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (!view || !SendMessageW(view, EM_SETOLECALLBACK, 0, reinterpret_cast<LPARAM>(&pictures))) return -1;
         SendMessageW(view, EM_SETEVENTMASK, 0, ENM_LINK);
         SendMessageW(view, EM_EXLIMITTEXT, 0, 64 * 1024 * 1024);
-        SendMessageW(view, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+        paintBackground(hwnd);
         return 0;
     case WM_NOTIFY: {
         const auto* hdr = reinterpret_cast<NMHDR*>(l);
@@ -245,6 +334,16 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         case Find: showFind(); return 0;
         case Next: findNext(true); return 0;
         case Previous: findNext(false); return 0;
+        case Narrow:
+        case Standard:
+        case Wide:
+        case FullWidth:
+            widthMode = LOWORD(w);
+            CheckMenuRadioItem(GetSubMenu(GetMenu(hwnd), 2), Narrow, FullWidth, widthMode, MF_BYCOMMAND);
+            reflow(true);
+            savePreference(L"Width", widthMode - Narrow);
+            return 0;
+        case ToggleDark: toggleTheme(); return 0;
         case Exit: DestroyWindow(hwnd); return 0;
         }
         break;
@@ -259,10 +358,7 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (w == SIZE_MINIMIZED) return 0;
         int width = LOWORD(l), height = HIWORD(l);
         MoveWindow(view, 0, 0, width, height, TRUE);
-        int unit = MulDiv(24, GetDpiForWindow(hwnd), 96);
-        int margin = std::max(unit, (width - 36 * unit) / 2);
-        RECT page{margin, unit, width - margin, height - unit};
-        SendMessageW(view, EM_SETRECT, 0, reinterpret_cast<LPARAM>(&page));
+        layoutPage();
         if (!document.tables.empty()) SetTimer(hwnd, ReflowTimer, 150, nullptr);
         return 0;
     }
@@ -298,6 +394,7 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 1;
     checking = check != nullptr;
+    readPreferences();
     std::wstring path = argc > 1 ? argv[1] : L"";
     LocalFree(argv);
 
@@ -337,6 +434,14 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
         }
         if (msg.message == WM_KEYDOWN) {
             bool ctrl = GetKeyState(VK_CONTROL) < 0;
+            if (ctrl && msg.wParam >= '1' && msg.wParam <= '4') {
+                SendMessageW(window, WM_COMMAND, Narrow + msg.wParam - '1', 0);
+                continue;
+            }
+            if (ctrl && msg.wParam == 'D') {
+                if (!(msg.lParam & (1u << 30))) SendMessageW(window, WM_COMMAND, ToggleDark, 0);
+                continue;
+            }
             if (ctrl && msg.wParam == 'F') { showFind(); continue; }
             if (msg.wParam == VK_F3) { findNext(GetKeyState(VK_SHIFT) >= 0); continue; }
             if (ctrl && msg.wParam == 'O') { SendMessageW(window, WM_COMMAND, Open, 0); continue; }

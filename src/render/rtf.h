@@ -20,4 +20,4 @@ struct RtfDocument {
     void fitTables(int widthTwips);
 };
 
-RtfDocument renderRtf(std::string_view markdown);
+RtfDocument renderRtf(std::string_view markdown, bool dark);

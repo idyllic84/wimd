@@ -29,7 +29,7 @@ add_library(wimd_reader STATIC
 target_compile_features(wimd_reader PUBLIC cxx_std_17)
 target_compile_definitions(wimd_reader PUBLIC UNICODE _UNICODE NOMINMAX)
 target_include_directories(wimd_reader PUBLIC src/app src/render PRIVATE ${md4c_SOURCE_DIR}/src)
-target_link_libraries(wimd_reader PRIVATE comdlg32 shell32 ole32 oleaut32 windowscodecs shlwapi)
+target_link_libraries(wimd_reader PRIVATE comdlg32 shell32 ole32 oleaut32 windowscodecs shlwapi advapi32 dwmapi)
 
 if(WIMD_DEV_BUILD)
     set(reader_name wimd-dev)
