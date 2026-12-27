@@ -105,15 +105,30 @@ void layoutPage() {
     const int padding = MulDiv(24, dpi, 96);
     const int top = readingBar::layout(window, client.right) + padding;
     const int width = MulDiv(columnWidths[widthMode - Narrow], dpi, 96);
-    const int available = std::max(1, int(client.right) - 2 * padding);
-    const int scrollbar = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
-    const int column = width ? std::min(available, width + scrollbar) : available;
-    const int left = (client.right - column) / 2;
+    const int height = std::max(1, int(client.bottom) - top - padding);
 
-    // Keep all gutters outside the scrolling surface. A formatting rectangle
-    // alone does not constrain RichEdit's incremental scroll and erase work.
-    SetWindowPos(view, nullptr, left, top, column, std::max(1, int(client.bottom) - top - padding),
+    // The native non-client scrollbar belongs to the full-width window.
+    // Keep vertical gutters outside it and clip out the two side gutters
+    // so incremental RichEdit scrolling cannot leave text in the margins.
+    SetWindowPos(view, nullptr, 0, top, client.right, height,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    RECT body{};
+    GetClientRect(view, &body);
+    const int available = std::max(1, int(body.right) - 2 * padding);
+    const int column = width ? std::min(available, width) : available;
+    const int left = (body.right - column) / 2;
+    RECT page{left, 0, left + column, body.bottom};
+    SendMessageW(view, EM_SETRECTNP, 0, reinterpret_cast<LPARAM>(&page));
+
+    HRGN visible = CreateRectRgnIndirect(&page);
+    HRGN scrollbar = CreateRectRgn(body.right, 0, client.right, height);
+    if (!visible || !scrollbar ||
+        CombineRgn(visible, visible, scrollbar, RGN_OR) == ERROR ||
+        !SetWindowRgn(view, visible, TRUE)) {
+        if (visible) DeleteObject(visible);
+    } // SetWindowRgn takes ownership on success.
+    if (scrollbar) DeleteObject(scrollbar);
+    RedrawWindow(view, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
     InvalidateRect(window, nullptr, FALSE);
 }
 
@@ -318,7 +333,7 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (!readingBar::create(hwnd)) return -1;
         readingBar::refresh(hwnd, dark);
         view = CreateWindowExW(0, MSFTEDIT_CLASS, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_DISABLENOSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL,
             0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!view || !SendMessageW(view, EM_SETOLECALLBACK, 0, reinterpret_cast<LPARAM>(&pictures))) return -1;
         SendMessageW(view, EM_SETEVENTMASK, 0, ENM_LINK);

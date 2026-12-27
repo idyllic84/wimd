@@ -34,8 +34,16 @@ bool cleanGutters(HWND window, HWND view, COLORREF expected) {
     GetWindowRect(view, &bounds);
     MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&bounds), 2);
     const int padding = MulDiv(24, GetDpiForWindow(window), 96);
+    RECT page{};
+    SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
     if (bounds.bottom != client.bottom - padding || bounds.top <= padding ||
-        bounds.left < padding || bounds.right > client.right - padding) return false;
+        page.left < padding || page.right > client.right - padding) return false;
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    const bool clipped = GetWindowRgn(view, region) != ERROR &&
+        !PtInRegion(region, page.left - 1, 1) && !PtInRegion(region, page.right, 1) &&
+        PtInRegion(region, client.right / 2, 1) && PtInRegion(region, client.right - 1, 1);
+    DeleteObject(region);
+    if (!clipped) return false;
 
     HDC dc = CreateCompatibleDC(nullptr);
     HBITMAP bitmap = CreateBitmap(1, 1, 1, 32, nullptr);
@@ -43,7 +51,7 @@ bool cleanGutters(HWND window, HWND view, COLORREF expected) {
     const LONG x = client.right / 2;
     const LONG y = (bounds.top + bounds.bottom) / 2;
     const POINT probes[] = {{x, bounds.bottom}, {x, bounds.top - 1},
-                            {bounds.left - 1, y}, {bounds.right, y}};
+                            {page.left - 1, y}, {page.right, y}};
     bool clean = true;
     for (const auto& point : probes) {
         SetViewportOrgEx(dc, -point.x, -point.y, nullptr);
@@ -79,6 +87,8 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
     resize(1440, 740);
     HMENU layout = GetSubMenu(GetMenu(window), 2);
+    RECT client{};
+    GetClientRect(window, &client);
     LONG previous = 0;
     for (auto mode : {Narrow, Standard, Wide, FullWidth}) {
         HWND button = GetDlgItem(window, mode);
@@ -89,8 +99,21 @@ int check(HWND window, HWND view, const RtfDocument& document) {
         SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
         if (page.right - page.left <= previous) return 21;
         previous = page.right - page.left;
+        SCROLLBARINFO bar{sizeof(bar)};
+        if (!GetScrollBarInfo(view, OBJID_VSCROLL, &bar)) return 34;
+        MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&bar.rcScrollBar), 2);
+        if (bar.rcScrollBar.right != client.right ||
+            bar.rcScrollBar.left != client.right - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)) return 35;
     }
+    SendMessageW(view, WM_VSCROLL, SB_PAGEDOWN, 0);
+    const auto top = SendMessageW(view, EM_GETFIRSTVISIBLELINE, 0, 0);
+    const auto anchor = SendMessageW(view, EM_LINEINDEX, top, 0);
     SendDlgItemMessageW(window, Narrow, BM_CLICK, 0, 0);
+    POINTL pos{};
+    SendMessageW(view, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&pos), anchor);
+    RECT viewport{};
+    GetClientRect(view, &viewport);
+    if (top <= 0 || pos.y < 0 || pos.y >= viewport.bottom) return 36;
     if (!cleanGutters(window, view, lightPalette.background)) return 33;
     SendDlgItemMessageW(window, ToggleDark, BM_CLICK, 0, 0);
     wchar_t theme[32]{};
