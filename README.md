@@ -11,10 +11,10 @@ read it, copy text and follow links. No browser engine, JavaScript or local serv
 as a single `wimd.exe`. Keep `wimd-mermaid.exe` beside it if you want diagrams.
 
 ```powershell
-.\out\release\wimd.exe ".\examples\中文 sample.md"
+.\out\release\v0.1.0\wimd-0.1.0.exe ".\examples\中文 sample.md"
 ```
 
-For Explorer, [install the release](docs/build.md#install-or-update-the-release)
+For Explorer, [install or roll back a release](docs/build.md#install-or-update-the-release)
 in a permanent folder. Right-click a `.md` file, select **Open with → Choose
 another app**, browse to the installed **wimd.exe**, and choose **Always**.
 The application does not change file associations itself. Local development

@@ -12,7 +12,7 @@ CMake cache, Cargo target directory, test executable and portable output.
 | Preset | C++ configuration | Build tree | Portable reader |
 | --- | --- | --- | --- |
 | local | RelWithDebInfo | `build/local` | `out/local/wimd-dev.exe` |
-| release | Release | `build/release` | `out/release/wimd.exe` |
+| release | Release | `build/release` | `out/release/v<version>/wimd-<version>.exe` |
 
 Run these commands from the repository root, stopping if any step fails:
 
@@ -30,11 +30,26 @@ the installed copy.
 
 ## Install or update the release
 
-After a successful **release** build and test, close the installed reader
-and run this separate step from the repository root:
+The project version in `CMakeLists.txt` controls the release directory,
+executable name and Windows file metadata. Bump it before publishing a new
+build. Keep the helper beside the versioned executable.
+
+After staging a tested release, close the installed reader. From the
+repository root, archive and activate it for the current user:
 
 ```powershell
-cmake --install build/release --prefix "$env:LOCALAPPDATA\Programs\wimd"
+.\scripts\Use-Release.ps1 -Version 0.1.0 -Install
+```
+
+The script keeps each matching reader, helper and license together under
+`%LOCALAPPDATA%\Programs\wimd\releases\v<version>`. It refuses to replace an
+existing archive with different files. To list installed versions and
+switch back to one without rebuilding, omit `-Install`:
+
+```powershell
+Get-ChildItem "$env:LOCALAPPDATA\Programs\wimd\releases" -Directory
+.\scripts\Use-Release.ps1 -Version 0.1.0
+(Get-Item "$env:LOCALAPPDATA\Programs\wimd\wimd.exe").VersionInfo.ProductVersion
 ```
 
 For double-clicks in Explorer, choose

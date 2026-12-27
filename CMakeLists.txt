@@ -10,7 +10,7 @@ include(FetchContent)
 option(WIMD_DEV_BUILD "Distinguish local builds from the registered release" OFF)
 option(WIMD_MERMAID "Build the offline Mermaid helper with Cargo" ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_compile_options(/utf-8)
+add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
 
 # Use only the parser and entity lookup, not the HTML renderer or CLI.
 FetchContent_Declare(md4c
@@ -31,13 +31,21 @@ target_compile_definitions(wimd_reader PUBLIC UNICODE _UNICODE NOMINMAX)
 target_include_directories(wimd_reader PUBLIC src/app src/render PRIVATE ${md4c_SOURCE_DIR}/src)
 target_link_libraries(wimd_reader PRIVATE comdlg32 shell32 ole32 oleaut32 windowscodecs shlwapi)
 
-add_executable(wimd WIN32 src/app/main.cpp)
-target_link_libraries(wimd PRIVATE wimd_reader)
 if(WIMD_DEV_BUILD)
-    set_target_properties(wimd PROPERTIES OUTPUT_NAME wimd-dev)
+    set(reader_name wimd-dev)
+    set(package_dir ".")
+else()
+    set(reader_name "wimd-${PROJECT_VERSION}")
+    set(package_dir "v${PROJECT_VERSION}")
 endif()
-install(TARGETS wimd RUNTIME DESTINATION .)
-install(FILES "${md4c_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME MD4C.md)
+
+enable_language(RC)
+configure_file(src/app/version.rc.in version.rc @ONLY)
+add_executable(wimd WIN32 src/app/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
+target_link_libraries(wimd PRIVATE wimd_reader)
+set_target_properties(wimd PROPERTIES OUTPUT_NAME "${reader_name}")
+install(TARGETS wimd RUNTIME DESTINATION "${package_dir}")
+install(FILES "${md4c_SOURCE_DIR}/LICENSE.md" DESTINATION "${package_dir}/licenses" RENAME MD4C.md)
 
 if(WIMD_MERMAID)
     find_program(CARGO cargo REQUIRED)
@@ -53,7 +61,7 @@ if(WIMD_MERMAID)
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:wimd>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${helper}" "$<TARGET_FILE_DIR:wimd>"
         VERBATIM)
-    install(PROGRAMS "${helper}" DESTINATION .)
+    install(PROGRAMS "${helper}" DESTINATION "${package_dir}")
 endif()
 
 if(BUILD_TESTING)
