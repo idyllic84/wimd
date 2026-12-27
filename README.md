@@ -39,6 +39,13 @@ columns, inline code and shaded code blocks. The current menus are in Chinese.
 Click a heading link such as [Mermaid](#mermaid) or open a [relative Markdown file](docs/build.md).
 HTTP and HTTPS links require confirmation before opening in the default browser.
 
+## Inline symbols
+
+In ordinary text, single LaTeX symbols such as `$\rightarrow$`, `$\alpha$`
+and `$\infty$` display as selectable Unicode text (→, α, ∞). Commands are
+case-sensitive. Code spans and code blocks keep their original text.
+See the [supported symbols](src/render/math_symbols.h).
+
 ## Mermaid
 
 The optional native helper renders fenced Mermaid blocks locally. It uses a
@@ -56,7 +63,7 @@ flowchart LR
 
 - Windows 10/11 x64. UTF-8 documents up to 16 MiB, with or without a BOM.
 - No editing, scripts, HTML rendering or remote image requests.
-- Ordinary Markdown images display their alt text. Math and code syntax
+- Ordinary Markdown images display their alt text. Full math typesetting and code syntax
   highlighting are not implemented.
 
 See [build and test instructions](docs/build.md), [architecture](docs/architecture.md)

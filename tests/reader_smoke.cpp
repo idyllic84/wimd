@@ -68,6 +68,10 @@ int check(HWND window, HWND view, const RtfDocument& document) {
     std::wstring text(GetWindowTextLengthW(view) + 1, L'\0');
     GetWindowTextW(view, text.data(), static_cast<int>(text.size()));
     if (EXPECTED_DIAGRAMS == 0 && text.find(L"flowchart LR") == text.npos) return 17;
+    if (text.find(L"Input → Process ⇒ Output") == text.npos ||
+        text.find(L"α ≤ β · ∞ · Ω") == text.npos) return 19;
+    if (text.find(L"原文示例：$\\rightarrow$ · $\\frac{1}{2}$ · $\\unknown$ · $5 and $10") == text.npos ||
+        text.find(L"// $\\rightarrow$") == text.npos) return 20;
     return text.find(L"Markdown 阅读器") != text.npos &&
            text.find(L"**粗体") == text.npos &&
            text.find(L"{\\b literal} & Unicode: 你好 🌍") != text.npos &&

@@ -41,9 +41,18 @@ sequenceDiagram
 1. First
 2. Second
 
+## 行内符号
+
+Input $\rightarrow$ Process $\Rightarrow$ Output
+
+$\alpha$ $\leq$ $\beta$ · $\infty$ · $\Omega$
+
+原文示例：`$\rightarrow$` · $\frac{1}{2}$ · $\unknown$ · $5 and $10
+
 ## Code
 
 ```cpp
+// $\rightarrow$
 if (ready) {
     print("C:\\docs");
 }

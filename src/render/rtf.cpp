@@ -1,4 +1,5 @@
 #include "rtf.h"
+#include "math_symbols.h"
 #include "diagram.h"
 #include <windows.h>
 #include <md4c.h>
@@ -369,7 +370,9 @@ RtfDocument renderRtf(std::string_view markdown) {
             int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text,
                                         static_cast<int>(size), units.data(), static_cast<int>(size));
             if (!n) return 1;
-            for (int i = 0; i < n; ++i) w.literal(units[i]);
+            units.resize(n);
+            if (type == MD_TEXT_NORMAL) replaceMathSymbols(units);
+            for (wchar_t unit : units) w.literal(unit);
         }
         return 0;
     };
