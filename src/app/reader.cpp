@@ -1,0 +1,343 @@
+#include "reader.h"
+#include "navigation.h"
+#include <windows.h>
+#include <commdlg.h>
+#include <richedit.h>
+#include "picture_storage.h"
+#include <shellapi.h>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+namespace {
+HWND window, view;
+std::filesystem::path current;
+bool checking;
+RtfDocument document;
+int tableWidth = 0;
+constexpr UINT_PTR ReflowTimer = 1;
+PictureStorage pictures;
+struct Location {
+    std::filesystem::path path;
+    LONG position;
+};
+std::vector<Location> backStack, forwardStack;
+HWND findDialog;
+UINT findMessage;
+FINDREPLACEW findOptions{};
+wchar_t query[512]{};
+
+HMENU fileMenu() {
+    HMENU bar = CreateMenu();
+    HMENU file = CreatePopupMenu();
+    AppendMenuW(file, MF_STRING, Open, L"打开(&O)…\tCtrl+O");
+    AppendMenuW(file, MF_STRING | MF_GRAYED, Reload, L"重新加载(&R)\tF5");
+    AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(file, MF_STRING, Exit, L"退出(&X)\tCtrl+W");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"文件(&F)");
+    HMENU read = CreatePopupMenu();
+    AppendMenuW(read, MF_STRING | MF_GRAYED, Back, L"后退(&B)\tAlt+←");
+    AppendMenuW(read, MF_STRING | MF_GRAYED, Forward, L"前进(&F)\tAlt+→");
+    AppendMenuW(read, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(read, MF_STRING, Find, L"查找(&S)…\tCtrl+F");
+    AppendMenuW(read, MF_STRING, Next, L"查找下一个(&N)\tF3");
+    AppendMenuW(read, MF_STRING, Previous, L"查找上一个(&P)\tShift+F3");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(read), L"阅读(&R)");
+    return bar;
+}
+
+DWORD CALLBACK readChunk(DWORD_PTR cookie, LPBYTE buffer, LONG size, LONG* copied) {
+    auto& bytes = *reinterpret_cast<std::string_view*>(cookie);
+    *copied = static_cast<LONG>(std::min<size_t>(size, bytes.size()));
+    memcpy(buffer, bytes.data(), *copied);
+    bytes.remove_prefix(*copied);
+    return 0;
+}
+
+bool error(const wchar_t* message) {
+    if (!checking) MessageBoxW(window, message, L"wimd", MB_ICONERROR);
+    return false;
+}
+
+int pageWidth() {
+    RECT page{};
+    SendMessageW(view, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
+    int width = MulDiv(page.right - page.left, 1440, GetDpiForWindow(view));
+    return std::clamp(width - 180, 1800, 12960);
+}
+
+bool display(RtfDocument& doc) {
+    tableWidth = pageWidth();
+    doc.fitTables(tableWidth);
+    std::string_view input(doc.bytes);
+    EDITSTREAM stream{reinterpret_cast<DWORD_PTR>(&input), 0, readChunk};
+    SendMessageW(view, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+    return !stream.dwError;
+}
+
+LONG readingPosition() {
+    const auto line = SendMessageW(view, EM_GETFIRSTVISIBLELINE, 0, 0);
+    return static_cast<LONG>(SendMessageW(view, EM_LINEINDEX, line, 0));
+}
+
+void scrollTo(LONG position) {
+    const auto line = SendMessageW(view, EM_EXLINEFROMCHAR, 0, position);
+    if (line >= 0)
+        SendMessageW(view, EM_LINESCROLL, 0, line - SendMessageW(view, EM_GETFIRSTVISIBLELINE, 0, 0));
+}
+
+void reflow() {
+    if (document.tables.empty() || tableWidth == pageWidth()) return;
+    CHARRANGE selection{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    const auto anchor = readingPosition();
+    SendMessageW(view, WM_SETREDRAW, FALSE, 0);
+    display(document);
+    SendMessageW(view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    scrollTo(anchor);
+    SendMessageW(view, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(view, nullptr, TRUE);
+}
+
+bool load(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return error(L"无法打开文件。");
+    const std::streamoff size = file.tellg();
+    if (size < 0 || size > 16 * 1024 * 1024) return error(L"无法读取，或文件超过 16 MiB。");
+    std::string bytes(static_cast<size_t>(size), '\0');
+    if (!file.seekg(0).read(bytes.data(), size)) return error(L"读取失败。");
+    if (bytes.compare(0, 3, "\xef\xbb\xbf") == 0) bytes.erase(0, 3);
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
+                                    static_cast<int>(bytes.size()), nullptr, 0);
+    if (!count && !bytes.empty()) return error(L"请使用 UTF-8 编码。");
+    auto rtf = renderRtf(bytes);
+    if (rtf.bytes.empty()) return error(L"Markdown 解析失败。");
+    if (!display(rtf)) return error(L"RichEdit 渲染失败。");
+    if (rtf.tables.empty()) std::string{}.swap(rtf.bytes);
+    document = std::move(rtf);
+    SendMessageW(view, EM_SETSEL, 0, 0);
+    SendMessageW(view, WM_VSCROLL, SB_TOP, 0);
+    current = path;
+    EnableMenuItem(GetMenu(window), Reload, MF_BYCOMMAND | MF_ENABLED);
+    SetWindowTextW(window, (path.filename().wstring() + L"  ·  wimd").c_str());
+    return true;
+}
+
+void updateNavigation() {
+    EnableMenuItem(GetMenu(window), Back, MF_BYCOMMAND | (backStack.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(GetMenu(window), Forward, MF_BYCOMMAND | (forwardStack.empty() ? MF_GRAYED : MF_ENABLED));
+}
+
+bool navigate(const LinkTarget& target) {
+    if (!target.web.empty()) {
+        if (checking) return false;
+        const auto prompt = L"在默认浏览器中打开以下地址？\n\n" + target.web;
+        if (MessageBoxW(window, prompt.c_str(), L"外部链接", MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return false;
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", target.web.c_str(),
+                                                   nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            return error(L"无法打开网页。");
+        return true;
+    }
+    Location from{current, readingPosition()};
+    const bool different = target.file != current;
+    if (different && !load(target.file)) return false;
+    const LONG pos = headingPosition(view, document.headings, target.fragment);
+    if (pos < 0 && !different) return error(L"未找到对应标题。");
+    if (!from.path.empty()) backStack.push_back(std::move(from));
+    forwardStack.clear();
+    updateNavigation();
+    if (pos < 0) return error(L"已打开文档，但未找到对应标题。");
+    SendMessageW(view, EM_SETSEL, pos, pos);
+    scrollTo(pos);
+    return true;
+}
+
+void travel(std::vector<Location>& from, std::vector<Location>& to) {
+    if (from.empty()) return;
+    Location here{current, readingPosition()};
+    const auto& dest = from.back();
+    if (dest.path != current && !load(dest.path)) return;
+    SendMessageW(view, EM_SETSEL, dest.position, dest.position);
+    scrollTo(dest.position);
+    to.push_back(std::move(here));
+    from.pop_back();
+    updateNavigation();
+}
+
+void showFind() {
+    if (findDialog) {
+        SetForegroundWindow(findDialog);
+        return;
+    }
+    findOptions.lStructSize = sizeof(findOptions);
+    findOptions.hwndOwner = window;
+    findOptions.lpstrFindWhat = query;
+    findOptions.wFindWhatLen = static_cast<WORD>(std::size(query));
+    findOptions.Flags = FR_DOWN | FR_HIDEWHOLEWORD | (findOptions.Flags & FR_MATCHCASE);
+    findDialog = FindTextW(&findOptions);
+}
+
+bool findNext(bool down) {
+    if (!query[0]) { showFind(); return false; }
+    if (findText(view, query, down, (findOptions.Flags & FR_MATCHCASE) != 0)) return true;
+    if (!checking) MessageBoxW(findDialog ? findDialog : window, L"没有找到匹配的文字。", L"查找", MB_OK);
+    return false;
+}
+
+bool choose() {
+    std::vector<wchar_t> path(32768);
+    OPENFILENAMEW dialog{sizeof(dialog)};
+    dialog.hwndOwner = window;
+    dialog.lpstrFile = path.data();
+    dialog.nMaxFile = static_cast<DWORD>(path.size());
+    dialog.lpstrFilter = L"Markdown\0*.md;*.markdown;*.mdown\0All files\0*.*\0";
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    return GetOpenFileNameW(&dialog) && navigate({path.data()});
+}
+
+LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == findMessage && findMessage) {
+        if (findOptions.Flags & FR_DIALOGTERM) findDialog = nullptr;
+        else if (findOptions.Flags & FR_FINDNEXT) findNext((findOptions.Flags & FR_DOWN) != 0);
+        return 0;
+    }
+    switch (msg) {
+    case WM_CREATE:
+        view = CreateWindowExW(0, MSFTEDIT_CLASS, nullptr,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL,
+            0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!view || !SendMessageW(view, EM_SETOLECALLBACK, 0, reinterpret_cast<LPARAM>(&pictures))) return -1;
+        SendMessageW(view, EM_SETEVENTMASK, 0, ENM_LINK);
+        SendMessageW(view, EM_EXLIMITTEXT, 0, 64 * 1024 * 1024);
+        SendMessageW(view, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+        return 0;
+    case WM_NOTIFY: {
+        const auto* hdr = reinterpret_cast<NMHDR*>(l);
+        if (hdr->hwndFrom == view && hdr->code == EN_LINK) {
+            const auto* link = reinterpret_cast<ENLINK*>(l);
+            if (link->msg == WM_LBUTTONUP) {
+                const int index = linkIndex(view, link->chrg.cpMin, link->chrg.cpMax);
+                if (index >= 0) PostMessageW(hwnd, FollowLink, index, 0);
+            }
+        }
+        break;
+    }
+    case FollowLink:
+        if (w < document.links.size()) {
+            const auto target = resolveLink(current, document.links[w]);
+            if (target) navigate(*target);
+            else error(L"仅支持标题、相对 Markdown 路径和 HTTP(S) 网页。");
+        }
+        return 0;
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case Open: choose(); return 0;
+        case Reload: {
+            const LONG pos = readingPosition();
+            if (!current.empty() && load(current)) scrollTo(pos);
+            return 0;
+        }
+        case Back: travel(backStack, forwardStack); return 0;
+        case Forward: travel(forwardStack, backStack); return 0;
+        case Find: showFind(); return 0;
+        case Next: findNext(true); return 0;
+        case Previous: findNext(false); return 0;
+        case Exit: DestroyWindow(hwnd); return 0;
+        }
+        break;
+    case WM_TIMER:
+        if (w == ReflowTimer) {
+            KillTimer(hwnd, ReflowTimer);
+            reflow();
+            return 0;
+        }
+        break;
+    case WM_SIZE: {
+        if (w == SIZE_MINIMIZED) return 0;
+        int width = LOWORD(l), height = HIWORD(l);
+        MoveWindow(view, 0, 0, width, height, TRUE);
+        int unit = MulDiv(24, GetDpiForWindow(hwnd), 96);
+        int margin = std::max(unit, (width - 36 * unit) / 2);
+        RECT page{margin, unit, width - margin, height - unit};
+        SendMessageW(view, EM_SETRECT, 0, reinterpret_cast<LPARAM>(&page));
+        if (!document.tables.empty()) SetTimer(hwnd, ReflowTimer, 150, nullptr);
+        return 0;
+    }
+    case WM_SETFOCUS: SetFocus(view); return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(hwnd, msg, w, l);
+}
+}
+
+bool findText(HWND view, wchar_t* query, bool down, bool matchCase) {
+    CHARRANGE sel{};
+    SendMessageW(view, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&sel));
+    GETTEXTLENGTHEX length{GTL_NUMCHARS | GTL_PRECISE, 1200};
+    const LONG end = static_cast<LONG>(SendMessageW(view, EM_GETTEXTLENGTHEX,
+                                                   reinterpret_cast<WPARAM>(&length), 0));
+    FINDTEXTEXW match{{down ? sel.cpMax : sel.cpMin, down ? -1L : 0L}, query};
+    const DWORD flags = (down ? FR_DOWN : 0) | (matchCase ? FR_MATCHCASE : 0);
+    for (int pass = 0; pass < 2; ++pass) {
+        if (SendMessageW(view, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&match)) >= 0) {
+            SendMessageW(view, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&match.chrgText));
+            SendMessageW(view, EM_SCROLLCARET, 0, 0);
+            return true;
+        }
+        match.chrg.cpMin = down ? 0 : end;
+    }
+    return false;
+}
+
+int runReader(HINSTANCE instance, int show, ReaderCheck check) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 1;
+    checking = check != nullptr;
+    std::wstring path = argc > 1 ? argv[1] : L"";
+    LocalFree(argv);
+
+    if (FAILED(OleInitialize(nullptr))) return 1;
+    struct Cleanup { ~Cleanup() { OleUninitialize(); } } cleanup;
+    if (!LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
+    findMessage = RegisterWindowMessageW(FINDMSGSTRINGW);
+    WNDCLASSW cls{};
+    cls.hInstance = instance;
+    cls.lpfnWndProc = handle;
+    cls.lpszClassName = L"WimdReader";
+    cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    if (!RegisterClassW(&cls)) return 1;
+    const int dpi = GetDpiForSystem();
+    window = CreateWindowW(cls.lpszClassName, L"wimd", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(960, dpi, 96), MulDiv(740, dpi, 96),
+        nullptr, fileMenu(), instance, nullptr);
+    if (!window) return 1;
+    if (checking) SendMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(960, 740));
+    if (path.empty()) SetWindowTextW(view, L"  文件 → 打开…    Ctrl+O");
+    else if (!load(path)) return 1;
+    if (check) return check(window, view, document);
+    ShowWindow(window, show);
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (findDialog && IsDialogMessageW(findDialog, &msg)) continue;
+        if (msg.message == WM_SYSKEYDOWN && (GetKeyState(VK_MENU) < 0) &&
+            (msg.wParam == VK_LEFT || msg.wParam == VK_RIGHT)) {
+            SendMessageW(window, WM_COMMAND, msg.wParam == VK_LEFT ? Back : Forward, 0);
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN) {
+            bool ctrl = GetKeyState(VK_CONTROL) < 0;
+            if (ctrl && msg.wParam == 'F') { showFind(); continue; }
+            if (msg.wParam == VK_F3) { findNext(GetKeyState(VK_SHIFT) >= 0); continue; }
+            if (ctrl && msg.wParam == 'O') { SendMessageW(window, WM_COMMAND, Open, 0); continue; }
+            if (ctrl && msg.wParam == 'W') { SendMessageW(window, WM_COMMAND, Exit, 0); continue; }
+            if (msg.wParam == VK_F5) { SendMessageW(window, WM_COMMAND, Reload, 0); continue; }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}

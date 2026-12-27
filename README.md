@@ -1,0 +1,62 @@
+# wimd
+
+A small, read-only Markdown viewer for Windows. Open a file from Explorer,
+read it, copy text and follow links. No browser engine, JavaScript or local server.
+
+![wimd rendering a Markdown document with a table and a Mermaid flowchart](docs/preview.png)
+
+## Getting started
+
+[Build wimd](docs/build.md) with the Windows C++ toolchain. The viewer runs
+as a single `wimd.exe`. Keep `wimd-mermaid.exe` beside it if you want diagrams.
+
+```powershell
+.\out\wimd.exe ".\examples\中文 sample.md"
+```
+
+To open Markdown files by double-clicking, move the program to a permanent
+folder. Right-click a `.md` file in Explorer, select **Open with → Choose
+another app**, browse to **wimd.exe**, and choose **Always**. The application
+does not change file associations itself.
+
+## Reading
+
+wimd uses the Windows RichEdit control for text selection, copying and layout.
+It renders headings, lists, task markers, block quotes, tables with aligned
+columns, inline code and shaded code blocks. The current menus are in Chinese.
+
+| Action | Shortcut |
+| --- | --- |
+| Open a file | Ctrl+O |
+| Copy selected text | Ctrl+C |
+| Find text | Ctrl+F |
+| Next / previous match | F3 / Shift+F3 |
+| Back / forward | Alt+Left / Alt+Right |
+| Reload near the current position | F5 |
+| Close | Ctrl+W |
+
+Click a heading link such as [Mermaid](#mermaid) or open a [relative Markdown file](docs/build.md).
+HTTP and HTTPS links require confirmation before opening in the default browser.
+
+## Mermaid
+
+The optional native helper renders fenced Mermaid blocks locally. It uses a
+Rust renderer, not Mermaid.js, so layouts and syntax support can differ.
+If the helper is absent or a diagram fails to render, wimd shows its source.
+
+```mermaid
+flowchart LR
+    A[Markdown] --> B[MD4C]
+    B --> C[RTF]
+    C --> D[RichEdit]
+```
+
+## Scope
+
+- Windows 10/11 x64. UTF-8 documents up to 16 MiB, with or without a BOM.
+- No editing, scripts, HTML rendering or remote image requests.
+- Ordinary Markdown images display their alt text. Math and code syntax
+  highlighting are not implemented.
+
+See [build and test instructions](docs/build.md), [architecture](docs/architecture.md)
+and [third-party dependencies](docs/dependencies.md).

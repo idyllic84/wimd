@@ -1,0 +1,12 @@
+[package]
+name = "wimd-mermaid"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
+
+[profile.release]
+strip = true
