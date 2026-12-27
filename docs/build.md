@@ -6,18 +6,41 @@ also needs stable Rust (MSVC target) and Cargo for the optional Mermaid helper.
 
 ## Build and test
 
-From the repository root:
+Use separate presets for development and release builds. Each has its own
+CMake cache, Cargo target directory, test executable and portable output.
+
+| Preset | C++ configuration | Build tree | Portable reader |
+| --- | --- | --- | --- |
+| local | RelWithDebInfo | `build/local` | `out/local/wimd-dev.exe` |
+| release | Release | `build/release` | `out/release/wimd.exe` |
+
+Run these commands from the repository root, stopping if any step fails:
 
 ```powershell
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/release
-ctest --test-dir build/release --output-on-failure
-cmake --install build/release --prefix out
+$preset = 'local'  # or 'release'
+cmake --preset $preset
+cmake --build --preset $preset
+ctest --preset $preset
+cmake --install "build/$preset"
 ```
 
-The last step copies the reader, helper and MD4C notice into `out`. It does
-not require administrator rights or change the registry. Only the reader and
-helper are executable components; do not use the helper as a file association.
+The last step stages the reader, its matching helper and the MD4C license
+under `out/<preset>`. Neither preset changes file associations or updates
+the installed copy.
+
+## Install or update the release
+
+After a successful **release** build and test, close the installed reader
+and run this separate step from the repository root:
+
+```powershell
+cmake --install build/release --prefix "$env:LOCALAPPDATA\Programs\wimd"
+```
+
+For double-clicks in Explorer, choose
+`%LOCALAPPDATA%\Programs\wimd\wimd.exe` as the default for `.md` files.
+Do not register an executable under `build` or `out`. This keeps the
+association stable when the checkout is moved, rebuilt or removed.
 
 ## Reader only
 

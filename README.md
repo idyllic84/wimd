@@ -11,13 +11,14 @@ read it, copy text and follow links. No browser engine, JavaScript or local serv
 as a single `wimd.exe`. Keep `wimd-mermaid.exe` beside it if you want diagrams.
 
 ```powershell
-.\out\wimd.exe ".\examples\中文 sample.md"
+.\out\release\wimd.exe ".\examples\中文 sample.md"
 ```
 
-To open Markdown files by double-clicking, move the program to a permanent
-folder. Right-click a `.md` file in Explorer, select **Open with → Choose
-another app**, browse to **wimd.exe**, and choose **Always**. The application
-does not change file associations itself.
+For Explorer, [install the release](docs/build.md#install-or-update-the-release)
+in a permanent folder. Right-click a `.md` file, select **Open with → Choose
+another app**, browse to the installed **wimd.exe**, and choose **Always**.
+The application does not change file associations itself. Local development
+builds use a separate executable, `out/local/wimd-dev.exe`.
 
 ## Reading
 

@@ -7,6 +7,7 @@ endif()
 
 include(CTest)
 include(FetchContent)
+option(WIMD_DEV_BUILD "Distinguish local builds from the registered release" OFF)
 option(WIMD_MERMAID "Build the offline Mermaid helper with Cargo" ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_options(/utf-8)
@@ -32,6 +33,9 @@ target_link_libraries(wimd_reader PRIVATE comdlg32 shell32 ole32 oleaut32 window
 
 add_executable(wimd WIN32 src/app/main.cpp)
 target_link_libraries(wimd PRIVATE wimd_reader)
+if(WIMD_DEV_BUILD)
+    set_target_properties(wimd PROPERTIES OUTPUT_NAME wimd-dev)
+endif()
 install(TARGETS wimd RUNTIME DESTINATION .)
 install(FILES "${md4c_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME MD4C.md)
 
