@@ -40,7 +40,10 @@ else()
 endif()
 
 enable_language(RC)
+configure_file(assets/wimd.ico wimd.ico COPYONLY)
 configure_file(src/app/version.rc.in version.rc @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/version.rc" PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/wimd.ico")
 add_executable(wimd WIN32 src/app/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 target_link_libraries(wimd PRIVATE wimd_reader)
 set_target_properties(wimd PROPERTIES OUTPUT_NAME "${reader_name}")

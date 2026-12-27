@@ -1,4 +1,7 @@
 #include <winver.h>
+#include "resource.h"
+
+IDI_WIMD ICON "wimd.ico"
 
 1 VERSIONINFO
 FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0

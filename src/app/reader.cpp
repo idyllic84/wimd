@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "resource.h"
 #include "navigation.h"
 #include <windows.h>
 #include <commdlg.h>
@@ -304,12 +305,18 @@ int runReader(HINSTANCE instance, int show, ReaderCheck check) {
     struct Cleanup { ~Cleanup() { OleUninitialize(); } } cleanup;
     if (!LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     findMessage = RegisterWindowMessageW(FINDMSGSTRINGW);
-    WNDCLASSW cls{};
+    WNDCLASSEXW cls{sizeof(WNDCLASSEXW)};
     cls.hInstance = instance;
     cls.lpfnWndProc = handle;
     cls.lpszClassName = L"WimdReader";
     cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    if (!RegisterClassW(&cls)) return 1;
+    auto icon = [instance](int width, int height) {
+        return static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_WIMD),
+            IMAGE_ICON, GetSystemMetrics(width), GetSystemMetrics(height), LR_SHARED));
+    };
+    cls.hIcon = icon(SM_CXICON, SM_CYICON);
+    cls.hIconSm = icon(SM_CXSMICON, SM_CYSMICON);
+    if (!RegisterClassExW(&cls)) return 1;
     const int dpi = GetDpiForSystem();
     window = CreateWindowW(cls.lpszClassName, L"wimd", WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(960, dpi, 96), MulDiv(740, dpi, 96),

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>wimd</title>
+  <defs>
+    <linearGradient id="cover" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#268bff"/>
+      <stop offset=".55" stop-color="#2252d9"/>
+      <stop offset="1" stop-color="#202ca1"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".03"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="240" height="236" rx="54" fill="#162381"/>
+  <rect x="8" y="8" width="240" height="236" rx="54" fill="url(#cover)"/>
+  <path d="M8 62Q8 8 62 8H194Q248 8 248 62V79L8 167Z" fill="url(#fold)"/>
+  <path fill="white" d="M28 76H57L73 138L91 76H114L132 138L148 76H176L147 180H119L102 123L85 180H57Z"/>
+  <path fill="#79f9e0" d="M188 76H212V139H231L200 181L169 139H188Z"/>
+</svg>
